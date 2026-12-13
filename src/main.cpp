@@ -13,10 +13,6 @@
 extern char** environ;
 
 
-// Path to subtitle directory and episodes directory
-const char* base = "/home/mango/personal/anime/";
-
-
 // helper for moving an iterator to an arbitrary position from begin()
 template <typename T>
 auto advance_iterator(const T &t, size_t n)
@@ -32,13 +28,27 @@ using path = std::filesystem::path;
 using dir_iterator = std::filesystem::directory_iterator;
 
 
+// Path to subtitle directory and episodes directory
+const path base{"/home/mango/personal/anime/"};
+
+
 // helper for filling a set with directory items
-void fillSet(std::set<path>& s, const char* dir)
+int fillSet(std::set<path>& s, path dir)
 {
-    for (const auto& dir_ent : dir_iterator(dir))
+    if (!std::filesystem::exists(dir))
+    {
+	return 0;
+    }
+
+    int k{0};
+
+    for (const auto& dir_ent : dir_iterator{dir})
     {
 	s.insert(dir_ent.path());
+	k++;
     }
+
+    return k;
 }
 
 #ifdef DEBUG
@@ -57,8 +67,8 @@ void printArgv(int argc, char** argv)
 struct Anime
 {
     int episode;
-    std::string subFileDir;
-    std::string episodeFileDir;
+    path subFileDir;
+    path episodeFileDir;
 };
 
 
@@ -100,8 +110,8 @@ bool parseArgv(int argc, char** argv, struct Anime* anime)
 	}
 	else if (key == "--anime")
 	{
-	    anime->subFileDir = std::string(base) + val + "/subs/";
-	    anime->episodeFileDir = std::string(base) + val + "/episodes/";
+	    anime->subFileDir = path{std::string(base) + val + "/subs/"};
+	    anime->episodeFileDir = path{std::string(base) + val + "/episodes/"};
 	}
     }
 
@@ -111,8 +121,14 @@ bool parseArgv(int argc, char** argv, struct Anime* anime)
 
 int main(int argc, char** argv)
 {
-    if (argc == 1)
+    if (argc != 3)
     {
+	printf("!! Required options: --anime and --ep\n");
+        printf("Usage:\tmwatch [options]\n");
+	printf("Options:\n");
+	printf("\t--anime=<name_of_anime> <name_of_anime> as saved locally\n");
+	printf("\t--ep=<num>               episode number\n");
+	printf("");
 	return 0;
     }
 
@@ -121,6 +137,7 @@ int main(int argc, char** argv)
 #endif
 
     struct Anime anime;
+    std::set<const char*> args;
 
     if (parseArgv(argc, argv, &anime))
     {
@@ -141,13 +158,20 @@ int main(int argc, char** argv)
     }
 
     std::set<path> episodes;
-    std::set<path> subs;
-
-    fillSet(subs, anime.subFileDir.c_str());
     fillSet(episodes, anime.episodeFileDir.c_str());
-
-    auto finalSubPath = advance_iterator(subs, episode);
     auto finalEpisodePath = advance_iterator(episodes, episode);
+    args.insert(finalEpisodePath->c_str());
+
+
+    // if subfile exists and is provided when running mwatch, set the --sub-file arg
+    std::set<path> subs;
+    std::string mpvSubFileArg;
+    if (fillSet(subs, anime.subFileDir.c_str()))
+    {
+	auto finalSubPath = advance_iterator(subs, episode);
+	mpvSubFileArg = "--sub-file=" + std::string(finalSubPath->c_str()); 
+	args.insert(mpvSubFileArg.c_str());
+    }
 
 
 #ifdef DEBUG
@@ -156,21 +180,25 @@ int main(int argc, char** argv)
 #endif
 
 
-    std::string mpvSubFileArg = "--sub-file=" + std::string(finalSubPath->c_str());
-    std::string mpvInputFileArg = std::string(finalEpisodePath->c_str());
-
-
+    // build the args array for execve
     const char* mpv_bin = "/usr/bin/mpv";
 
+    int args_num = args.size() + 2;
+    char* mpv_args[args_num];
+    
     // conventionally,
     // the first argument is the binary itself
     // the last argument is nullptr (the array is null-terminated)
-    char* const mpv_args[] = {
-	(char* const) mpv_bin,
-	(char* const) mpvSubFileArg.c_str(),
-	(char* const) mpvInputFileArg.c_str(),
-	nullptr
-    };
+    mpv_args[0] = (char* const) mpv_bin;
+    mpv_args[args_num - 1] = nullptr;
+
+
+    int arg_i = 1;
+    for (auto& it : args)
+    {
+	mpv_args[arg_i] = (char* const) it;
+	arg_i++;
+    }
 
 
 #ifdef DEBUG
